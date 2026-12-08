@@ -1,6 +1,6 @@
 Rodrigues, A., Marques, T., Mammola, S. (2026). No cool refuge below: European subterranean spiders will suffer large-scale impacts from climate change. Submitted.
 
-This repository is archived in Zenodo (https://doi.org/10.5281/zenodo.24561290, DOI: 10.5281/zenodo.24561290) and in GitHub (https://github.com/AfonsoBMR/cave_spiders_SDM). Only the Zenodo version contains the necessary data to fully reproduce the analysis.
+This repository is archived in Zenodo (https://doi.org/10.5281/zenodo.24561290) and in GitHub (https://github.com/AfonsoBMR/cave_spiders_SDM). Only the Zenodo version contains the necessary data to fully reproduce the analysis.
 
 
 # Data sources:
