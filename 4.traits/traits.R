@@ -37,7 +37,7 @@ nrow(stats) ; nrow(stats_sub)
 # drop all "historical", "suitability" and "gained" statistics
 stats_sub <- stats_sub[ , !( grepl( "historical|suit|gained", colnames(stats_sub))) ]
 
-# create range "retained" variables
+# create range range change +1 variable
 stats_sub$retained_26_2080 <- stats_sub$change_future_26_2080 + 1
 stats_sub$retained_45_2080 <- stats_sub$change_future_45_2080 + 1
 stats_sub$retained_70_2080 <- stats_sub$change_future_70_2080 + 1
@@ -46,7 +46,7 @@ stats_sub$retained_70_2080 <- stats_sub$change_future_70_2080 + 1
 # >1 -> range increase
 # this way the distribution is positive and zero-inflated, instead of inflated at -1
 
-# inspect "retained" distributions
+# inspect distributions
 hist( stats_sub$retained_26_2080, breaks = 50 )
 hist( stats_sub$retained_45_2080, breaks = 50 )
 hist( stats_sub$retained_70_2080, breaks = 50 )
@@ -74,17 +74,18 @@ na_count <- colSums(is.na(traits_all)) ; na_count
 # drop columns with excess proportion of NA's
 traits_all <- traits_all[ na_count/nrow(traits_all) < 0.33 ] #TUNE
 
+traits_raw <- traits_all[, 13:55]
+
 # complete NA's with RF imputation
-imp <- missForest( traits_all[, 13:55 ], maxiter = 1000 )
-traits_all[, 13:55 ] = imp$ximp
+imp <- missForest(traits_raw, maxiter = 1000)
+traits_all[, 13:55] <- imp$ximp
     
 # check imputation quality, simple method
 # informs roughly how noisy imputation was
 imp$OOBerror 
 
 # check imputation quality, complex method
-data_sub <- traits_all[, 13:55]
-truth <- data_sub[complete.cases(data_sub), ]
+truth <- droplevels(traits_raw[complete.cases(traits_raw), ]) ; nrow(truth)
 
 num_traits <- names(truth)[sapply(truth, is.numeric)]
 cat_traits <- names(truth)[sapply(truth, is.factor)]
@@ -138,7 +139,7 @@ aggregate(cbind(intercept, slope, Q, zRMSE) ~ trait, results_num_df, mean)
 # Q close to 1 -> precise (Q < 0 means the trait mean is a better guess than imputation)
 # zRMSE < 1 -> imputed values beat just using the mean; zRMSE > 1 means they're worse
 
-# every trait imputs well except Sexual_Size_Dimorphism; AME, Prosoma_shape mediocre imputation, still ok for rough patterns
+# every trait imputs well except Sexual_Size_Dimorphism and Prosoma_shape; some others have mediocre imputation, still ok for rough patterns
 
 # results for categorical traits
 pcc_summary <- aggregate(PCC ~ trait, results_cat_df, mean)
@@ -151,7 +152,7 @@ baseline_df <- data.frame(trait = names(baseline), baseline = as.numeric(baselin
 # compare
 print(merge(baseline_df,pcc_summary, by = "trait"))
 
-# Ambush_hunter, Orb_web, Alien are not meaningfully imputed due to extreme class imbalance. still ok for rough patterns
+# Alien, Ambush_hunter, Food_specialist, Orb_web, Sensing_web, Tube_web are not meaningfully imputed due to extreme class imbalance
 
 
 
@@ -200,20 +201,17 @@ traits$pigment_adp <- as.numeric( stringr::str_replace_all(
 # 1 -> depigmented
 
 # concatenate "Eyeless" and "Eyes_regression" into single continuous score
-traits$eye_adp <- ifelse(
-  traits$Eyes_regression == 1, 0, ifelse(
-    traits$Eyeless == 1, 1, -1 ))
+traits$eye_adp <- ifelse(traits$Eyeless == 1, 1,
+                         ifelse(traits$Eyes_regression == 1, 0, -1))
 # -1 -> normal eyes
 # 0 -> regressed eyes
 # 1 -> eyeless
 
-# keep only final chosen traits
+# keep only final chosen uncorrelated traits
 traits <- traits[, c( "Family", "Genus", "Genus_species", "Body_length_avg", "Femur_elongation", "pigment_adp", "eye_adp" )]
 
-# col id's of numeric traits
-numeric <- sapply( traits, is.numeric )
-
 # get SD's of numerical parts of dataframe before scaling
+##numeric <- sapply( traits, is.numeric )
 ##sds <- apply( traits[ , numeric], 2, sd, na.rm=TRUE)
 
 # standardize numerical part of dataframe
@@ -257,13 +255,19 @@ with(merged, points(retained_70_2080 ~ eye_adp, col="darkred", pch=16))
 
 ## MODELLING -----------------------------------------------------------------------------------------------------------------------------------
 
+# step needed to ensure trait and NULL models use same data, otherwise trait model might drop rows with NA
+vars <- c("Body_length_avg", "Femur_elongation", "pigment_adp", "eye_adp", "Family", "Genus")
+model_data <- merged[complete.cases(merged[, vars]), ]
+nrow(merged); nrow(model_data)
+# in this case it made no difference
+
 # fit RCP2.6 Tweedie GLMM
 m_tweedie_26 <- glmmTMB::glmmTMB(
   retained_26_2080 ~ 
     Body_length_avg + Femur_elongation + pigment_adp + eye_adp +
     (1 | Family/Genus),
   family = tweedie(link = "log"),
-  data = merged
+  data = model_data
 )
 
 # fit RCP4.5 Tweedie GLMM
@@ -272,7 +276,7 @@ m_tweedie_45 <- glmmTMB::glmmTMB(
     Body_length_avg + Femur_elongation + pigment_adp + eye_adp +
     (1 | Family/Genus),
   family = tweedie(link = "log"),
-  data = merged
+  data = model_data
 )
 
 # fit RCP7.0 Tweedie GLMM
@@ -281,7 +285,7 @@ m_tweedie_70 <- glmmTMB::glmmTMB(
     Body_length_avg + Femur_elongation + pigment_adp + eye_adp +
     (1 | Family/Genus),
   family = tweedie(link = "log"),
-  data = merged
+  data = model_data
 )
 
 # fit respective null models (just phylogeny random effects, no trait fixed effects)
@@ -289,23 +293,27 @@ m_null_26 <- glmmTMB::glmmTMB(
   retained_26_2080 ~ 
     1 + (1|Family/Genus),
   family = tweedie(link="log"),
-  data = merged
+  data = model_data
 )
 m_null_45 <- glmmTMB::glmmTMB(
   retained_45_2080 ~ 
     1 + (1|Family/Genus),
   family = tweedie(link="log"),
-  data = merged
+  data = model_data
 )
 m_null_70 <- glmmTMB::glmmTMB(
   retained_70_2080 ~ 
     1 + (1|Family/Genus),
   family = tweedie(link="log"),
-  data = merged
+  data = model_data
 )
 
 # compare null and full tweedie models, full model AIC should be considerably lower
-AIC( m_null_26, m_tweedie_26, m_null_45, m_tweedie_45, m_null_70, m_tweedie_70 )
+aic_null <- AIC( m_null_26, m_null_45, m_null_70 )
+aic_traits <- AIC( m_tweedie_26, m_tweedie_45, m_tweedie_70 )
+aic <- cbind(aic_null, aic_traits)
+aic$delta <- aic[,4]-aic[,2]
+aic #RESULT
 
 # inspect fits and residuals using DHARMa 
 plot( DHARMa::simulateResiduals( m_tweedie_26  ))
@@ -376,7 +384,10 @@ names(coefs) <- c("scenario", "term", "lower","upper","estimate")
 coefs <- subset(coefs, term != "(Intercept)")
 
 # change term names
-coefs$term <- rep( c("Body length\n(SD=3.01)", "Leg elongation\n(SD=0.40)", "Depigmentation\n(unscaled)", "Eye regression\n(unscaled)"), 3)
+coefs$term <- rep(c(
+  sprintf("Body length\n(SD=%.2f)", sds["Body_length_avg"]),
+  sprintf("Femur elongation\n(SD=%.2f)", sds["Femur_elongation"]),
+  "Depigmentation\n(unscaled)", "Eye regression\n(unscaled)"), 3)
 
 # create directory
 dir.create(here::here("4.traits","output"), recursive = TRUE, showWarnings = FALSE)
@@ -551,34 +562,33 @@ for (i in seq_along(facs)) {
 }
 
 # select traits to reduce matrix dimensionality and colinearity
+# dividing traits into four groups of equal weight
+# body size (4 traits), habitat (1), troglomorphism (4), lifestyle/hunting (6); each group weighs 0.25
 traits2 <- traits2[ c("Genus_species", 
-                      "Guild", 
+                      "Body_length_avg", "Prosoma_length_avg", "Femur_I_length_avg", "Tibia_I_length_avg", 
                       "Verticality",          
-                      "Pigment",
-                      "Eyeless",
-                      "Eyes_regression",
-                      "Body_length_avg", 
-                      "Prosoma_length_avg",
-                      "Femur_I_length_avg", 
-                      "Femur_elongation",
-                      "Tibia_I_length_avg",
-                      "Capture_web","No_web","Tube_web","Sheet_web","Space_web","Orb_web",               
-                      "Active_hunter" )]
+                      "Pigment", "Eyeless", "Eyes_regression", "Femur_elongation",
+                      "Guild", "Capture_web", "No_web", "Sheet_web", "Space_web", "Active_hunter" )]
 
 # convert species column into row names
 rownames(traits2) <- traits2[,1]
 traits2 <- traits2[,-1]
 
+weights <- c(rep(0.25/4, 4), rep(0.25/1, 1), rep(0.25/4, 4), rep(0.25/6, 6))
+
+# check match
+data.frame(a=colnames(traits2), b=weights)
+
 
 
 ### GET FUNCIONAL DISTANCES TREE -----------------------------------------------------------------------------------------------------------------------------------
 
-# create distance matrix with Gower (gower distance is better for mixed data types / data with factors)
-dists = BAT::gower( traits2, st = "range")
+# create distance matrix with Gower distance
+dists = BAT::gower( traits2, st = "range", weight = weights)
 
 # build functional tree/dendrogram from distances
 func_tree = BAT::tree.build( dists, func = "best" )
-# "The best tree is given by bionj with a quality of 0.96"
+# "The best tree is given by bionj with a quality of 0.97"
 
 # plot functional tree/dendrogram
 plot(func_tree, cex = 0.5)
@@ -697,7 +707,10 @@ plot( func_diversity_loss )
 writeRaster( func_diversity_loss, here::here("4.traits","output","func_diversity_loss.tif"), overwrite=TRUE )
 
 # get percentage functional diversity loss
-per_func_diversity_loss <- func_diversity_loss / (func_diversity[[1]]+0.00000001) * 100
+# cells without any historical diversity get NA
+per_func_diversity_loss <- ifel(func_diversity[[1]] > 0,
+                                func_diversity_loss / func_diversity[[1]] * 100, NA)
+names(per_func_diversity_loss) <- names(func_diversity_loss)
 
 # save percentage functional diversity loss raster
 writeRaster( per_func_diversity_loss, here::here("4.traits","output","per_func_diversity_loss.tif"), overwrite=TRUE )
@@ -709,65 +722,56 @@ over_50 <- lapply( per_func_diversity_loss, function(r) global(r > 50, "mean", n
 
 
 ### DISCERN FUNCTIONAL DIVERSITY LOSS FROM RICHNESS LOSS -----------------------------------------------------------------------------------------------------------------------------------
-# create a null distribution of functional diversity loss values
-# which sites have higher or lower functional diversity loss than expected by chance, based on richness loss?
+# which sites lose more or less functional diversity than expected by chance, given their species losses? using SSP2-4.5 2080 as reference
 
-# creating template rasters
-random_FDlosses_26_2080 = func_diversity_loss[[2]]
-random_FDlosses_45_2080 = func_diversity_loss[[4]]
-random_FDlosses_70_2080 = func_diversity_loss[[6]]
+# positions of the historical and SSP2-4.5 2080 layers
+i_hist <- 1
+i_fut  <- 5
+dates_scenarios[c(i_hist, i_fut)]
 
-# iterating 
-for (i in 1:100){
-  cat(paste("Run", i, "\n"))
+# folder and file names for permutation results
+null_dir   <- here::here("4.traits", "output", "null_tmp")
+dir.create(null_dir, recursive = TRUE)
+null_files <- file.path(null_dir, sprintf("null_%03d.tif", 1:100))
+
+# null distribution: shuffle species names across the tips of the functional tree
+for (i in 1:100) {                      
+  cat("Run", i, "\n")
   
-  # getting random functional distance tree by shuffling species names
   random_tree <- func_tree
-  random_tree$tip.label = sample(func_tree$tip.label)
+  random_tree$tip.label <- sample(func_tree$tip.label)
   
-  # computing funcional diversity
-  # rasters_bin_nodisp[c(1,3,5,7)] means subsetting only historical and 2080 scenarios
-  random_func_diversity = lapply( rasters_bin_nodisp[c(1,3,5,7)], func_diversity_function, tree=random_tree )
+  # to resume if R crashes
+  if (file.exists(null_files[i])) next  
   
-  # convert list to stack
-  random_func_diversity <- do.call(c, random_func_diversity)
-
-  # get functional diversity loss by subtracting each future date/scenario with historical 
-  random_func_diversity_loss <-  random_func_diversity[[1]] - random_func_diversity[[-1]]
-
-  random_FDlosses_26_2080 <- c(random_FDlosses_26_2080, random_func_diversity_loss[[1]])
-  random_FDlosses_45_2080 <- c(random_FDlosses_45_2080, random_func_diversity_loss[[2]])
-  random_FDlosses_70_2080 <- c(random_FDlosses_70_2080, random_func_diversity_loss[[3]])
+  fd   <- lapply(rasters_bin_nodisp[c(i_hist, i_fut)], func_diversity_function, tree = random_tree)
+  loss <- fd[[1]] - fd[[2]]
+  names(loss) <- sprintf("null_%03d", i)
+  
+  writeRaster(loss, null_files[i], overwrite = TRUE) 
+  
+  # free memory
+  rm(fd, loss); gc(verbose = FALSE)                                        
 }
 
-# removing template from each grid
-random_FDlosses_26_2080 <- random_FDlosses_26_2080[[-1]]
-random_FDlosses_45_2080 <- random_FDlosses_45_2080[[-1]]
-random_FDlosses_70_2080 <- random_FDlosses_70_2080[[-1]]
+null_losses <- rast(null_files)
+writeRaster(null_losses, here::here("4.traits","output","random_FDlosses_45_2080.tif"), overwrite = TRUE)
 
-# save 
-writeRaster(random_FDlosses_26_2080, here::here("4.traits","output","random_FDlosses_26_2080.tif"), overwrite=TRUE )
-writeRaster(random_FDlosses_45_2080, here::here("4.traits","output","random_FDlosses_45_2080.tif"), overwrite=TRUE )
-writeRaster(random_FDlosses_70_2080, here::here("4.traits","output","random_FDlosses_70_2080.tif"), overwrite=TRUE )
+# standardized effect size 
+obs_loss  <- func_diversity_loss[[i_fut - 1]]
+null_mean <- app(null_losses, "mean", na.rm = TRUE)
+null_sd   <- app(null_losses, "sd",   na.rm = TRUE)
 
-# calculate and map SES 26_2080
-ses_26_2080 = (func_diversity_loss[[2]] - mean( random_FDlosses_26_2080 )) / app(random_FDlosses_26_2080, fun = sd)
-ses_26_2080 ; global(ses_26_2080, na.rm=TRUE) ; plot(ses_26_2080)
+# cells where the null does not vary get NA
+ses_45_2080 <- ifel(null_sd > 1e-8, (obs_loss - null_mean) / null_sd, NA)
+names(ses_45_2080) <- "SES_45_2080"
 
-# calculate and map SES 45_2080
-ses_45_2080 = (func_diversity_loss[[4]] - mean( random_FDlosses_45_2080 )) / app(random_FDlosses_45_2080, fun = sd)
-ses_45_2080 ; global(ses_45_2080, na.rm=TRUE) ; plot(ses_45_2080)
+# positive = more loss than expected; negative = less loss than expected
+global(ses_45_2080, "mean", na.rm = TRUE)
 
-# calculate and map SES 70_2080
-ses_70_2080 = (func_diversity_loss[[6]] - mean( random_FDlosses_70_2080 )) / app(random_FDlosses_70_2080, fun = sd)
-ses_70_2080 ; global(ses_70_2080, na.rm=TRUE) ; plot(ses_70_2080)
-
-# high values denote higher functional diversity loss than expected based on richness loss
-# low values denote lower functional diversity loss than expected based on richness loss
-# places with sd = 0 come out NA, make them gray
+# plot, with cells lacking an SES value in grey
+plot(ifel(!is.na(obs_loss), 1, NA), col = "grey80", legend = FALSE)
+plot(ses_45_2080, add = TRUE)
 
 # save
-writeRaster(ses_26_2080, here::here("4.traits","output","ses_26_2080.tif"), overwrite=TRUE )
-writeRaster(ses_45_2080, here::here("4.traits","output","ses_45_2080.tif"), overwrite=TRUE )
-writeRaster(ses_70_2080, here::here("4.traits","output","ses_70_2080.tif"), overwrite=TRUE )
-
+writeRaster(ses_45_2080, here::here("4.traits","output","ses_45_2080.tif"), overwrite = TRUE)

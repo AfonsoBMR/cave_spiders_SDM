@@ -13,7 +13,7 @@ library( terra )
 library( raster )
 library(ggimage)
 library(investr)
-library(ggpubr)
+library(ggpubr) 
 library(ggbeeswarm)
 library(gghalves)
 library(plyr)
@@ -487,6 +487,20 @@ for (i in 1:nrow(data)) {
   data[i,4] <- traits[ traits$Genus_species == as.character(shortname), "Ecological_classification"]
 }
 
+# count the points at 1 and the total number of points for each scenario and class
+counts_at_1 <- data %>%
+  dplyr::filter(class %in% c("Troglophile", "Troglobiont")) %>%
+  dplyr::mutate(
+    # same x positions as the dots and bars
+    x = as.numeric(as.factor(text)) + ifelse(class == "Troglophile", -0.15, 0.15)
+  ) %>%
+  dplyr::group_by(text, class, x) %>%
+  dplyr::summarise(
+    n = sum(dplyr::near(value, 1), na.rm = TRUE),
+    total = sum(!is.na(value)),
+    .groups = "drop"
+  )
+
 # plot
 p_site <- ggplot() +
   
@@ -526,6 +540,15 @@ p_site <- ggplot() +
     alpha = 0.6, 
     position = position_nudge(x = +0.15)) +
   
+  # number of points at 1, written above each cluster
+  geom_text(
+    data = counts_at_1,
+    aes(x = x, y = 1, label = paste0(n, "/", total)),
+    vjust = -1,
+    size = 2.5,
+    colour = "black",
+    show.legend = FALSE) +
+  
   labs( x = "Scenario and period", y = "Fraction of current sites predicted to be lost") +
   
   theme_classic()+
@@ -536,7 +559,16 @@ p_site <- ggplot() +
       "p_site_loss_future_45_2080" = "SSP2-4.5 2080",
       "p_site_loss_future_70_2080" = "SSP3-7.0 2080"
     )
-  )
+  ) +
+  
+  # extra headroom so the labels are not cut off
+  scale_y_continuous(
+    breaks = seq(0, 1, 0.25),
+    expand = expansion(mult = c(0.05, 0.10))
+  ) +
+  coord_cartesian(clip = "off")
+
+p_site
 
 
 
@@ -977,7 +1009,7 @@ forest <- ggplot(coefs,
 # fetching silhouettes
 sil_df <- data.frame(
   term = c(
-    "Leg elongation\n(SD=0.40)",
+    "Femur elongation\n(SD=0.40)",
     "Eye regression\n(unscaled)",
     "Depigmentation\n(unscaled)",
     "Body length\n(SD=3.01)"
